@@ -1,10 +1,10 @@
-# llama-runpod-server
+# runpod-llama-server
 
-Minimal llama.cpp CUDA image that pulls a Hugging Face GGUF at startup; built for disposable RunPod pods.
+Docker image for RunPod that serves Hugging Face GGUF models with llama.cpp. Minimal, with CUDA; the model is downloaded at startup, which suits disposable pods.
 
 ## Tags
 
-Each tag has the settings for one model built in, from `models/<tag>.env`. The model itself is downloaded at startup.
+Each tag has the settings for one model built in, from `models/<tag>.env`.
 
 | Tag | Model | GPU |
 |---|---|---|
@@ -14,7 +14,7 @@ To add a model, create `models/<tag>.env` and add `<tag>` to the matrix in `.git
 
 ## RunPod template
 
-- Image: `ghcr.io/nullhxh/llama-runpod-server:qwen4`
+- Image: `ghcr.io/x8hq/runpod-llama-server:qwen4`
 - GPU: A40 or RTX A6000 (48 GB)
 - CUDA version filter: 12.8 and everything newer
 - Container disk: 60 GB
@@ -38,19 +38,12 @@ Any variable from `models/<tag>.env` can be overridden in the template. When cha
 
 ### Start command
 
-Leave it empty to use the built-in `START_ARGS`, which is the split context command below. A start command set in the template replaces `START_ARGS` completely.
+Leave it empty to use `START_ARGS` from `models/<tag>.env`. A start command set in the template replaces `START_ARGS` completely, so copy the whole line from that file before changing it.
 
-Shared context: one request can use up to the full 768K, and both slots draw from the same pool.
-
-```
--c 786432 -np 2 --kv-unified -fa on -ctk q8_0 -ctv q8_0 --spec-draft-type-k q8_0 --spec-draft-type-v q8_0 -ot per_layer_token_embd=CPU --spec-type draft-mtp --spec-draft-n-max 2 --fit off --n-gpu-layers all --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --alias qwen4 --host 0.0.0.0 --port 8080
-```
-
-Split context: each of the two slots gets a fixed 384K (393216 tokens).
-
-```
--c 786432 -np 2 -fa on -ctk q8_0 -ctv q8_0 --spec-draft-type-k q8_0 --spec-draft-type-v q8_0 -ot per_layer_token_embd=CPU --spec-type draft-mtp --spec-draft-n-max 2 --fit off --n-gpu-layers all --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --alias qwen4 --host 0.0.0.0 --port 8080
-```
+| Context | How | What each slot gets |
+|---|---|---|
+| Split (built in) | `START_ARGS` as it is | a fixed 384K (393216 tokens) |
+| Shared | `START_ARGS` with `--kv-unified` added after `-np 2` | up to the full 768K, both slots draw from the same pool |
 
 For speed, prefer split context: the slots do not share a cache, so a long chat in one should not slow down the other. With a single request and an empty second slot, both should run at about the same speed. Use shared context only when one chat needs more than 384K. This follows from how llama.cpp handles the cache and has not been benchmarked; compare `predicted_per_second` and `prompt_per_second` in the `timings` field of a response to measure it.
 
@@ -59,6 +52,16 @@ Both use q8_0 KV for both the main and the MTP draft cache, vision projector loa
 If the load runs out of VRAM, lower `-c` to `524288`. For the full `1048576` context, drop `--spec-type`, `--spec-draft-n-max` and the `--spec-draft-type-*` flags.
 
 Without `--host` and `--port` in the start command the server listens on `0.0.0.0:8080`.
+
+## Files
+
+| Path | What it is |
+|---|---|
+| `Dockerfile` | llama.cpp server plus the Hugging Face downloader |
+| `image/start.sh` | downloads the model, then runs the server |
+| `image/log.awk` | makes the log lines short and even |
+| `models/` | the settings of each tag |
+| `.github/` | builds the image and deletes old ones |
 
 ## License
 
